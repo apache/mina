@@ -20,7 +20,9 @@
 package org.apache.mina.statemachine;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.fail;
 
 import org.apache.mina.statemachine.context.DefaultStateContext;
 import org.apache.mina.statemachine.context.StateContext;
@@ -74,6 +76,61 @@ public class StateMachineTest {
         assertSame(s2, context.getCurrentState());
         sm.handle(new Event("foo", context));
         assertEquals(true, context.getAttribute("success"));
+    }
+
+    @Test
+    public void testEventQueueClearedWhenTransitionThrows() throws Exception {
+        State s1 = new State("s1");
+        StateMachine sm = new StateMachine(new State[] { s1 }, "s1");
+
+        s1.addTransition(new QueueAndThrowTransition("throw", sm));
+        s1.addTransition(new SuccessTransition("stranded"));
+        s1.addTransition(new NoopTransition("other"));
+
+        StateContext contextA = new DefaultStateContext();
+
+        try {
+            sm.handle(new Event("throw", contextA));
+            fail("The transition exception should propagate");
+        } catch (IllegalStateException expected) {
+            // expected
+        }
+
+        /*
+         * The "stranded" event queued by the failed dispatch must not be
+         * replayed when the same thread later dispatches another event.
+         */
+        StateContext contextB = new DefaultStateContext();
+        sm.handle(new Event("other", contextB));
+
+        assertNull(contextA.getAttribute("success"));
+    }
+
+    private static class QueueAndThrowTransition extends AbstractTransition {
+        private final StateMachine sm;
+
+        public QueueAndThrowTransition(Object eventId, StateMachine sm) {
+            super(eventId);
+            this.sm = sm;
+        }
+
+        @Override
+        protected boolean doExecute(Event event) {
+            // queue a recursive event behind the current one, then fail
+            sm.handle(new Event("stranded", event.getContext()));
+            throw new IllegalStateException("transition failed");
+        }
+    }
+
+    private static class NoopTransition extends AbstractTransition {
+        public NoopTransition(Object eventId) {
+            super(eventId);
+        }
+
+        @Override
+        protected boolean doExecute(Event event) {
+            return true;
+        }
     }
 
     private static class SuccessTransition extends AbstractTransition {

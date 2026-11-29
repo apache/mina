@@ -158,6 +158,15 @@ public class StateMachine {
                     processEvents(eventQueue);
                 } finally {
                     processingThreadLocal.set(false);
+                    /*
+                     * The queue is normally empty at this point, but if a
+                     * transition threw, events queued behind the failed one
+                     * would be left over. They must be discarded : this thread
+                     * is pooled, and stale events would otherwise be replayed
+                     * against their old context during a later, unrelated
+                     * dispatch, outside that context's monitor.
+                     */
+                    eventQueue.clear();
                 }
             }
         }
