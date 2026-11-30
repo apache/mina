@@ -109,8 +109,8 @@ public abstract class CumulativeProtocolDecoder extends ProtocolDecoderAdapter {
      * and the heap - grow without limit on a single connection. The 16 MB
      * default is far above any of the shipped decoders' message sizes; it can
      * be changed globally with the
-     * <tt>org.apache.mina.codec.maxCumulativeSize</tt> system property, or per
-     * decoder with {@link #setMaxCumulativeSize(int)}. A value of <tt>0</tt>
+     * <code>org.apache.mina.codec.maxCumulativeSize</code> system property, or per
+     * decoder with {@link #setMaxCumulativeSize(int)}. A value of <code>0</code>
      * or less disables the limit (previous, unbounded behavior).
      */
     public static final int DEFAULT_MAX_CUMULATIVE_SIZE = Integer.getInteger(
@@ -311,7 +311,7 @@ public abstract class CumulativeProtocolDecoder extends ProtocolDecoderAdapter {
     /**
      * @return the maximum size in bytes the cumulative session buffer may
      * grow to before the decoder fails the session with a
-     * {@link ProtocolDecoderException}. A value of <tt>0</tt> or less means
+     * {@link ProtocolDecoderException}. A value of <code>0</code> or less means
      * no limit.
      */
     public int getMaxCumulativeSize() {
@@ -325,7 +325,7 @@ public abstract class CumulativeProtocolDecoder extends ProtocolDecoderAdapter {
      * that sends data the subclass never manages to decode. Defaults to
      * {@link #DEFAULT_MAX_CUMULATIVE_SIZE}.
      *
-     * @param maxCumulativeSize the limit; a value of <tt>0</tt> or less
+     * @param maxCumulativeSize the limit; a value of <code>0</code> or less
      * disables it (unbounded cumulation)
      */
     public void setMaxCumulativeSize(int maxCumulativeSize) {

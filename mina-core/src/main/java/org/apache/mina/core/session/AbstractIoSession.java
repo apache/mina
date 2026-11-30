@@ -87,9 +87,9 @@ public abstract class AbstractIoSession implements IoSession {
      * is exhausted. When the limit is reached, the session's read interest
      * is suspended until the application drains the queue below half of the
      * limit. It can be changed globally with the
-     * <tt>org.apache.mina.session.maxQueuedReadFutures</tt> system property,
+     * <code>org.apache.mina.session.maxQueuedReadFutures</code> system property,
      * or per session with {@link #setMaxQueuedReadFutures(int)}. A value of
-     * <tt>0</tt> or less disables the limit (previous, unbounded behavior).
+     * <code>0</code> or less disables the limit (previous, unbounded behavior).
      */
     public static final int DEFAULT_MAX_QUEUED_READ_FUTURES = Integer.getInteger(
             "org.apache.mina.session.maxQueuedReadFutures", 512);
@@ -463,7 +463,7 @@ public abstract class AbstractIoSession implements IoSession {
      * @return the maximum number of received messages queued as ready
      * {@link ReadFuture}s when {@link IoSessionConfig#isUseReadOperation()}
      * is enabled, before the session's read interest is suspended.
-     * A value of <tt>0</tt> or less means no limit.
+     * A value of <code>0</code> or less means no limit.
      */
     public final int getMaxQueuedReadFutures() {
         return maxQueuedReadFutures;
@@ -477,7 +477,7 @@ public abstract class AbstractIoSession implements IoSession {
      * limit, so a peer sending faster than the application reads cannot
      * exhaust the heap. Defaults to {@link #DEFAULT_MAX_QUEUED_READ_FUTURES}.
      *
-     * @param maxQueuedReadFutures the limit; a value of <tt>0</tt> or less
+     * @param maxQueuedReadFutures the limit; a value of <code>0</code> or less
      * disables it (unbounded queue)
      */
     public final void setMaxQueuedReadFutures(int maxQueuedReadFutures) {

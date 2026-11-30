@@ -49,9 +49,9 @@ public class HttpClientDecoder implements ProtocolDecoder {
      * sending header bytes without ever terminating the head (CRLFCRLF)
      * would otherwise make the decoder accumulate an ever-growing buffer,
      * exhausting the heap. It can be changed globally with the
-     * <tt>org.apache.mina.http.maxResponseHeadSize</tt> system property, or
+     * <code>org.apache.mina.http.maxResponseHeadSize</code> system property, or
      * per decoder with the {@link #HttpClientDecoder(int)} constructor.
-     * A value of <tt>0</tt> or less disables the limit (previous, unbounded
+     * A value of <code>0</code> or less disables the limit (previous, unbounded
      * behavior).
      */
     public static final int DEFAULT_MAX_RESPONSE_HEAD_SIZE = Integer.getInteger(
@@ -125,7 +125,7 @@ public class HttpClientDecoder implements ProtocolDecoder {
      * @param maxResponseHeadSize the maximum size in bytes of an accumulated
      * HTTP response head (status line plus headers); responses whose head
      * exceeds this size fail with an {@link HttpException}. A value of
-     * <tt>0</tt> or less disables the limit.
+     * <code>0</code> or less disables the limit.
      */
     public HttpClientDecoder(int maxResponseHeadSize) {
         this.maxResponseHeadSize = maxResponseHeadSize;

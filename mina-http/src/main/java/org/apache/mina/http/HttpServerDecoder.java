@@ -50,9 +50,9 @@ public class HttpServerDecoder implements ProtocolDecoder {
      * decoder accumulate and re-parse an ever-growing buffer, exhausting the
      * heap with a single unauthenticated connection. The 16 KB default is in
      * line with mainstream HTTP servers; it can be changed globally with the
-     * <tt>org.apache.mina.http.maxRequestHeadSize</tt> system property, or
+     * <code>org.apache.mina.http.maxRequestHeadSize</code> system property, or
      * per decoder with the {@link #HttpServerDecoder(int)} constructor.
-     * A value of <tt>0</tt> or less disables the limit (previous, unbounded
+     * A value of <code>0</code> or less disables the limit (previous, unbounded
      * behavior).
      */
     public static final int DEFAULT_MAX_REQUEST_HEAD_SIZE = Integer.getInteger(
@@ -111,7 +111,7 @@ public class HttpServerDecoder implements ProtocolDecoder {
      * @param maxRequestHeadSize the maximum size in bytes of an accumulated
      * HTTP request head (request line plus headers); requests whose head
      * exceeds this size fail with an {@link HttpException} (431). A value of
-     * <tt>0</tt> or less disables the limit.
+     * <code>0</code> or less disables the limit.
      */
     public HttpServerDecoder(int maxRequestHeadSize) {
         this.maxRequestHeadSize = maxRequestHeadSize;

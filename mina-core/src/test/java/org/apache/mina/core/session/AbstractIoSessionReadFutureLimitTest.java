@@ -27,7 +27,7 @@ import org.junit.Test;
 
 /**
  * Tests that the ready {@link org.apache.mina.core.future.ReadFuture} queue
- * used when <tt>useReadOperation</tt> is enabled is bounded: when the
+ * used when <code>useReadOperation</code> is enabled is bounded: when the
  * application does not drain {@link AbstractIoSession#read()} fast enough,
  * the session must suspend reads instead of queueing every received message
  * until the heap is exhausted.
