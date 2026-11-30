@@ -99,7 +99,7 @@
     <version.apache.rat.plugin>0.18</version.apache.rat.plugin>
     <version.api.plugin>4.0.0-rc-7</version.api.plugin>
     <version.assembly.plugin>3.8.0</version.assembly.plugin>
-    <version.build.helper.plugin>3.8.0</version.build.helper.plugin>
+    <version.build.helper.plugin>3.9.0</version.build.helper.plugin>
     <version.bundle.plugin>6.2.0</version.bundle.plugin>
     <version.changes.plugin>3.0.0-M3</version.changes.plugin>
     <version.checkstyle.plugin>3.6.0</version.checkstyle.plugin>
@@ -120,12 +120,12 @@
     <version.jar.plugin>3.5.1</version.jar.plugin>
     <version.javancss.plugin>2.1</version.javancss.plugin>
     <version.javadoc.plugin>3.12.0</version.javadoc.plugin>
-    <version.jdepend.plugin>2.2.1</version.jdepend.plugin>
+    <version.jdepend.plugin>2.3.0</version.jdepend.plugin>
     <version.jxr.plugin>3.6.0</version.jxr.plugin>
     <version.model.plugin>4.0.0-rc-7</version.model.plugin>
     <version.plexus.utils>4.2.0</version.plexus.utils>
     <version.plugin.plugin>4.0.0-beta-2</version.plugin.plugin>
-    <version.pmd.plugin>3.29.0</version.pmd.plugin>
+    <version.pmd.plugin>3.30.0</version.pmd.plugin>
     <version.project.plugin>3.0-alpha-2</version.project.plugin>
     <version.project.info.report.plugin>3.9.0</version.project.info.report.plugin>
     <version.rat.maven.plugin>1.0-alpha-3</version.rat.maven.plugin>
@@ -139,7 +139,7 @@
     <version.shade.plugin>3.6.2</version.shade.plugin>
     <version.surefire.plugin>3.6.1</version.surefire.plugin>
     <version.surfire.report.plugin>3.6.1</version.surfire.report.plugin>
-    <version.taglist.plugin>3.3.0</version.taglist.plugin>
+    <version.taglist.plugin>3.3.1</version.taglist.plugin>
     <version.tools.maven.plugin>1.4</version.tools.maven.plugin>
     <version.versions.plugin>2.25.3</version.versions.plugin>
     <version.xbean.plugin>4.31</version.xbean.plugin>
@@ -152,7 +152,7 @@
     <version.log4j>2.26.1</version.log4j>
     <version.mockito>5.24.0</version.mockito>
     <version.ognl>3.4.17</version.ognl>
-    <version.pmd>7.29.0</version.pmd>
+    <version.pmd>7.30.0</version.pmd>
     <version.slf4j.api>2.0.20</version.slf4j.api>
     <version.slf4j.reload4j>2.0.20</version.slf4j.reload4j>
     <version.slf4j.jcl.over.slf4j>2.0.20</version.slf4j.jcl.over.slf4j>
