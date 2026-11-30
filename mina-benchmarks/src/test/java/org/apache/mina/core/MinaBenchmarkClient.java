@@ -43,6 +43,7 @@ public class MinaBenchmarkClient implements BenchmarkClient {
     /**
      * {@inheritDoc}
      */
+    @Override
     public void start(int port, final CountDownLatch counter, final byte[] data) throws IOException {
         connector = new NioSocketConnector(2 * Runtime.getRuntime().availableProcessors());
         ((SocketConnector) connector).getSessionConfig().setSendBufferSize(64 * 1024);

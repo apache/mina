@@ -126,18 +126,32 @@
 
     <dependency>
       <groupId>${project.groupId}</groupId>
-      <artifactId>mina-transport-serial</artifactId>
+      <artifactId>mina-http</artifactId>
       <version>${project.version}</version>
     </dependency>
 
     <dependency>
       <groupId>${project.groupId}</groupId>
-      <artifactId>mina-http</artifactId>
+      <artifactId>mina-benchmarks</artifactId>
       <version>${project.version}</version>
     </dependency>
 
-    <!-- We don't include distrinution as a dependency : it's not part of the release --> 
+    <!-- We don't include distribution as a dependency : it's not part of the release -->
   </dependencies>
+
+  <profiles>
+    <profile>
+      <id>serial</id>
+      <activation>
+        <property>
+          <name>with-LGPL-dependencies</name>
+        </property>
+      </activation>
+      <modules>
+        <module>mina-transport-serial</module>
+      </modules>
+    </profile>
+  </profiles>
 
 </project>
 

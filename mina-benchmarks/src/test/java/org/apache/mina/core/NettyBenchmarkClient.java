@@ -22,11 +22,14 @@ package org.apache.mina.core;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.jboss.netty.bootstrap.ClientBootstrap;
 import org.jboss.netty.buffer.ChannelBuffer;
 import org.jboss.netty.buffer.ChannelBuffers;
+import org.jboss.netty.channel.Channel;
 import org.jboss.netty.channel.ChannelFactory;
+import org.jboss.netty.channel.ChannelFuture;
 import org.jboss.netty.channel.ChannelHandlerContext;
 import org.jboss.netty.channel.ChannelPipeline;
 import org.jboss.netty.channel.ChannelPipelineFactory;
@@ -42,16 +45,15 @@ import org.jboss.netty.channel.socket.nio.NioClientSocketChannelFactory;
 public class NettyBenchmarkClient implements BenchmarkClient {
 
     private ChannelFactory factory;
+    private Channel channel;
 
-    /**
-     * 
-     */
     public NettyBenchmarkClient() {
     }
 
     /**
      * {@inheritedDoc}
      */
+    @Override
     public void start(final int port, final CountDownLatch counter, final byte[] data) throws IOException {
         factory = new NioClientSocketChannelFactory();
         ClientBootstrap bootstrap = new ClientBootstrap(factory);
@@ -90,13 +92,24 @@ public class NettyBenchmarkClient implements BenchmarkClient {
                 });
             }
         });
-        bootstrap.connect(new InetSocketAddress(port));
+
+        ChannelFuture connectFuture = bootstrap.connect(new InetSocketAddress(port));
+        boolean connected = connectFuture.awaitUninterruptibly(4L, TimeUnit.SECONDS);
+
+        if (!connected) {
+            throw new IllegalStateException("Failed to connect to the server");
+        }
+
+        channel = connectFuture.getChannel();
     }
 
     /**
      * {@inheritedDoc}
      */
     public void stop() throws IOException {
+        ChannelFuture closeFuture = channel.close();
+        closeFuture.awaitUninterruptibly(2L, TimeUnit.SECONDS);
+
         factory.releaseExternalResources();
     }
 }

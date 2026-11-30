@@ -53,6 +53,7 @@ public class MinaBenchmarkServer implements BenchmarkServer {
     /**
      * {@inheritDoc}
      */
+    @Override
     public void start(int port) throws IOException {
         acceptor = new NioSocketAcceptor(2 * Runtime.getRuntime().availableProcessors());
         ((NioSocketAcceptor) acceptor).getSessionConfig().setReadBufferSize(128 * 1024);

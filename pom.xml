@@ -181,7 +181,7 @@
     <module>mina-example</module>
     <module>mina-http</module>
     <module>mina-legal</module>
-    <!--module>mina-benchmarks</module-->
+    <module>mina-benchmarks</module>
   </modules>
 
   <!-- =========================================== -->
@@ -663,6 +663,7 @@
           <version>${version.surefire.plugin}</version>
           <configuration>
             <argLine>-Xmx1024m</argLine>
+            <excludedGroups>benchmark</excludedGroups>
           </configuration>
         </plugin>
 
