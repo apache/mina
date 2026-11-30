@@ -23,11 +23,14 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import org.jboss.netty.bootstrap.ServerBootstrap;
 import org.jboss.netty.buffer.ChannelBuffer;
 import org.jboss.netty.buffer.ChannelBuffers;
+import org.jboss.netty.channel.Channel;
 import org.jboss.netty.channel.ChannelFactory;
+import org.jboss.netty.channel.ChannelFuture;
 import org.jboss.netty.channel.ChannelHandlerContext;
 import org.jboss.netty.channel.ChannelPipeline;
 import org.jboss.netty.channel.ChannelPipelineFactory;
@@ -60,6 +63,7 @@ public class NettyBenchmarkServer implements BenchmarkServer {
     private static final String LENGTH_ATTRIBUTE = NettyBenchmarkServer.class.getName() + ".length";
 
     private ChannelFactory factory;
+    private Channel channel;
     
     /**
      * Allocate a map as attachment for storing attributes.
@@ -88,6 +92,7 @@ public class NettyBenchmarkServer implements BenchmarkServer {
     /**
      * {@inheritDoc}
      */
+    @Override
     public void start(int port) throws IOException {
         factory = new NioServerSocketChannelFactory();
         ServerBootstrap bootstrap = new ServerBootstrap(factory);
@@ -165,13 +170,17 @@ public class NettyBenchmarkServer implements BenchmarkServer {
                 });
             }
         });
-        bootstrap.bind(new InetSocketAddress(port));
+
+        channel = bootstrap.bind(new InetSocketAddress(port));
     }
 
     /**
      * {@inheritedDoc}
      */
     public void stop() throws IOException {
+        ChannelFuture closeFuture = channel.close();
+        closeFuture.awaitUninterruptibly(2L, TimeUnit.SECONDS);
+
         factory.releaseExternalResources();
     }
 }
