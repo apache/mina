@@ -142,14 +142,13 @@
   <profiles>
     <profile>
       <id>serial</id>
-      <activation>
-        <property>
-          <name>with-LGPL-dependencies</name>
-        </property>
-      </activation>
-      <modules>
-        <module>mina-transport-serial</module>
-      </modules>
+      <dependencies>
+        <dependency>
+          <groupId>${project.groupId}</groupId>
+          <artifactId>mina-transport-serial</artifactId>
+          <version>${project.version}</version>
+        </dependency>
+      </dependencies>
     </profile>
   </profiles>
 
