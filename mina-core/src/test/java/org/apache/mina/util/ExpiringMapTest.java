@@ -23,7 +23,12 @@ package org.apache.mina.util;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Simple test that checks to see if the {@link ExpiringMap} can
@@ -56,5 +61,42 @@ public class ExpiringMapTest {
     @Test
     public void testGet() {
         assertNull(theMap.get("Apache"));
+    }
+
+    /**
+     * Once an entry has been handed to the expiration listeners it must be
+     * treated as absent: a concurrent or subsequent get() may not refresh or
+     * return it (the expiry decision is atomic with respect to get()), and a
+     * fresh entry for the same key must be insertable again afterwards.
+     *
+     * @throws Exception If the test failed
+     */
+    @Test
+    public void testExpiredEntryIsNotResurrectedByGet() throws Exception {
+        final ExpiringMap<String, String> map = new ExpiringMap<>(1, 1);
+        final CountDownLatch expired = new CountDownLatch(1);
+
+        map.addExpirationListener(new ExpirationListener<String>() {
+            @Override
+            public void expired(String expiredValue) {
+                expired.countDown();
+            }
+        });
+
+        map.put("Apache", "MINA");
+        map.getExpirer().startExpiringIfNotStarted();
+
+        try {
+            assertTrue(expired.await(10, TimeUnit.SECONDS), "entry never expired");
+
+            // The expired entry must be gone for good...
+            assertNull(map.get("Apache"));
+
+            // ...and the key must be usable again with a fresh entry.
+            map.put("Apache", "MINA2");
+            assertEquals("MINA2", map.get("Apache"));
+        } finally {
+            map.getExpirer().stopExpiring();
+        }
     }
 }

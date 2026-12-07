@@ -114,8 +114,7 @@ public class ExpiringMap<K, V> implements Map<K, V> {
     public V get(Object key) {
         ExpiringObject object = delegate.get(key);
 
-        if (object != null) {
-            object.setLastAccessTime(System.currentTimeMillis());
+        if ((object != null) && object.refreshIfNotExpired(System.currentTimeMillis())) {
 
             return object.getValue();
         }
@@ -292,6 +291,16 @@ public class ExpiringMap<K, V> implements Map<K, V> {
 
         private long lastAccessTime;
 
+        /**
+         * Set once the expirer has decided to remove this entry. Guarded by
+         * {@link #lastAccessTimeLock} so that the expiration decision is
+         * atomic with respect to {@link ExpiringMap#get(Object)} refreshing
+         * the last access time: an entry is either refreshed (and survives
+         * this expiration round) or expired (and is never returned again),
+         * but never both.
+         */
+        private boolean expired;
+
         private final ReadWriteLock lastAccessTimeLock = new ReentrantReadWriteLock();
 
         ExpiringObject(K key, V value, long lastAccessTime) {
@@ -319,6 +328,59 @@ public class ExpiringMap<K, V> implements Map<K, V> {
 
             try {
                 this.lastAccessTime = lastAccessTime;
+            } finally {
+                lastAccessTimeLock.writeLock().unlock();
+            }
+        }
+
+        /**
+         * Refreshes the last access time, unless the expirer has already
+         * marked this entry as expired.
+         *
+         * @param accessTime the new last access time
+         * @return <code>true</code> if the entry was refreshed,
+         * <code>false</code> if it has already expired and must be treated
+         * as absent
+         */
+        public boolean refreshIfNotExpired(long accessTime) {
+            lastAccessTimeLock.writeLock().lock();
+
+            try {
+                if (expired) {
+                    return false;
+                }
+
+                this.lastAccessTime = accessTime;
+
+                return true;
+            } finally {
+                lastAccessTimeLock.writeLock().unlock();
+            }
+        }
+
+        /**
+         * Atomically marks this entry as expired if it has been idle for at
+         * least <code>timeToLiveMillis</code>. The idle check and the state
+         * change happen under the same lock used by
+         * {@link #refreshIfNotExpired(long)}, so an entry that a concurrent
+         * {@link ExpiringMap#get(Object)} has just refreshed is not expired,
+         * and an entry that expires is never returned by a subsequent get.
+         *
+         * @param timeNow the current time
+         * @param timeToLiveMillis the time-to-live in milliseconds
+         * @return <code>true</code> if this call marked the entry as expired
+         */
+        public boolean expireIfIdle(long timeNow, long timeToLiveMillis) {
+            lastAccessTimeLock.writeLock().lock();
+
+            try {
+                if (!expired && (timeNow - lastAccessTime >= timeToLiveMillis)) {
+                    expired = true;
+
+                    return true;
+                }
+
+                return false;
             } finally {
                 lastAccessTimeLock.writeLock().unlock();
             }
@@ -387,19 +449,17 @@ public class ExpiringMap<K, V> implements Map<K, V> {
         private void processExpires() {
             long timeNow = System.currentTimeMillis();
 
-            for (ExpiringObject o : delegate.values()) {
+            for (ExpiringObject expiringObject : delegate.values()) {
 
                 if (timeToLiveMillis <= 0) {
                     continue;
                 }
 
-                long timeIdle = timeNow - o.getLastAccessTime();
-
-                if (timeIdle >= timeToLiveMillis) {
-                    delegate.remove(o.getKey());
+                if (expiringObject.expireIfIdle(timeNow, timeToLiveMillis)) {
+                    delegate.remove(expiringObject.getKey());
 
                     for (ExpirationListener<V> listener : expirationListeners) {
-                        listener.expired(o.getValue());
+                        listener.expired(expiringObject.getValue());
                     }
                 }
             }
