@@ -141,7 +141,7 @@ public class DigestUtilities {
                 hEntity = md5.digest(body.getBytes(proxyIoSession.getCharsetName()));
             }
             
-            sb.append(':').append(hEntity);
+            sb.append(':').append(ByteUtilities.asHex(hEntity));
         }
 
         byte[] hA2;

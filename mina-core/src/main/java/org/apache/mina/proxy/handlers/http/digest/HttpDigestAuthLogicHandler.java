@@ -128,16 +128,23 @@ public class HttpDigestAuthLogicHandler extends AbstractAuthLogicHandler {
                 String token = null;
 
                 while (st.hasMoreTokens()) {
-                    String tk = st.nextToken();
-                    
-                    if ("auth".equalsIgnoreCase(token)) {
-                        break;
+                    // Directive values are comma separated and may carry
+                    // surrounding whitespace ("auth, auth-int"); tokens are
+                    // matched case-insensitively per RFC 2617.
+                    String tk = st.nextToken().trim();
+                    String supported = null;
+
+                    for (String candidate : DigestUtilities.SUPPORTED_QOPS) {
+                        if (candidate.equalsIgnoreCase(tk)) {
+                            supported = candidate;
+                            break;
+                        }
                     }
 
-                    int pos = Arrays.binarySearch(DigestUtilities.SUPPORTED_QOPS, tk);
-                    
-                    if (pos > -1) {
-                        token = tk;
+                    // Prefer the strongest supported qop: auth-int provides
+                    // integrity protection of the entity body, auth does not.
+                    if (supported != null && (token == null || "auth-int".equals(supported))) {
+                        token = supported;
                     }
                 }
 
