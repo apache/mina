@@ -353,7 +353,19 @@ public final class NioDatagramAcceptor extends AbstractIoAcceptor implements Dat
             this.getFilterChainBuilder().buildFilterChain(session.getFilterChain());
             getListeners().fireSessionCreated(session);
         } catch (Exception e) {
-            ExceptionMonitor.getInstance().exceptionCaught(e);
+            // Fail closed: a session whose filter chain could not be fully
+            // built must never receive messages, as the partially built chain
+            // may be missing security-relevant filters. Remove it from the
+            // recycler and close it, mirroring what
+            // AbstractPollingIoProcessor.addNow() does when the same
+            // initialization fails on a connected transport.
+            synchronized (sessionRecycler) {
+                sessionRecycler.remove(session);
+            }
+
+            session.closeNow();
+
+            throw e;
         }
 
         return session;
