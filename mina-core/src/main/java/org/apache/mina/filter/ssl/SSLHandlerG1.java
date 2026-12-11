@@ -777,6 +777,8 @@ import java.util.concurrent.Executor;
                     execute_task(next);
                 } finally {
                     forward_writes(next);
+                    forward_received(next);
+                    forward_events(next);
                 }
             });
         } else {
