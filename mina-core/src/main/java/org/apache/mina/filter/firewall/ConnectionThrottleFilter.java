@@ -29,6 +29,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 import org.apache.mina.core.filterchain.IoFilter;
 import org.apache.mina.core.filterchain.IoFilterAdapter;
+import org.apache.mina.core.session.AttributeKey;
 import org.apache.mina.core.session.IoSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,6 +37,13 @@ import org.slf4j.LoggerFactory;
 /**
  * A {@link IoFilter} which blocks connections from connecting
  * at a rate faster than the specified interval.
+ * 
+ * <p>
+ * Note: this filter identifies a client by its source address. On datagram
+ * (UDP) transports the source address is spoofable, so this filter must not
+ * be relied on as a security control there: an attacker can pre-seed the
+ * client map with a victim's address and cause the victim's genuine
+ * connection to be rejected.
  *
  * @author <a href="http://mina.apache.org">Apache MINA Project</a>
  */
@@ -45,6 +53,9 @@ public class ConnectionThrottleFilter extends IoFilterAdapter {
 
     /** The default delay to wait for a session to be accepted again */
     private static final long DEFAULT_TIME = 1000;
+
+    /** Marks a session that has been rejected by this filter */
+    private static final AttributeKey THROTTLED = new AttributeKey(ConnectionThrottleFilter.class, "throttled");
 
     /**
      * The minimal delay the sessions will have to wait before being created
@@ -58,39 +69,44 @@ public class ConnectionThrottleFilter extends IoFilterAdapter {
     /** A lock used to protect the map from concurrent modifications */
     private Lock lock = new ReentrantLock();
 
+    /** The thread that removes the expired entries from the clients map */
+    private final Thread cleanupThread;
+
     // A thread that is used to remove sessions that have expired since they
-    // have
-    // been added.
+    // have been added.
     private class ExpiredSessionThread extends Thread {
         public void run() {
-
-            try {
-                // Wait for the delay to be expired
-                Thread.sleep(allowedInterval);
-            } catch (InterruptedException e) {
-                // We have been interrupted, get out of the loop.
-                return;
-            }
-
-            // now, remove all the sessions that have been created
-            // before the delay
-            long currentTime = System.currentTimeMillis();
-
-            lock.lock();
-
-            try {
-                Iterator<String> sessions = clients.keySet().iterator();
-
-                while (sessions.hasNext()) {
-                    String session = sessions.next();
-                    long creationTime = clients.get(session);
-
-                    if (creationTime + allowedInterval < currentTime) {
-                        clients.remove(session);
-                    }
+            // Loop for the filter's lifetime: entries are added for every new
+            // client address, so a single sweep would let the map grow
+            // without bound.
+            for (;;) {
+                try {
+                    // Wait for the delay to be expired
+                    Thread.sleep(allowedInterval);
+                } catch (InterruptedException e) {
+                    // We have been interrupted, get out of the loop.
+                    return;
                 }
-            } finally {
-                lock.unlock();
+
+                // now, remove all the sessions that have been created
+                // before the delay
+                long currentTime = System.currentTimeMillis();
+                lock.lock();
+
+                try {
+                    Iterator<String> sessions = clients.keySet().iterator();
+
+                    while (sessions.hasNext()) {
+                        String session = sessions.next();
+                        long creationTime = clients.get(session);
+
+                        if (creationTime + allowedInterval < currentTime) {
+                            clients.remove(session);
+                        }
+                    }
+                } finally {
+                    lock.unlock();
+                }
             }
         }
     }
@@ -115,13 +131,22 @@ public class ConnectionThrottleFilter extends IoFilterAdapter {
         clients = new ConcurrentHashMap<>();
 
         // Create the cleanup thread
-        ExpiredSessionThread cleanupThread = new ExpiredSessionThread();
+        cleanupThread = new ExpiredSessionThread();
 
         // And make it a daemon so that it's killed when the server exits
         cleanupThread.setDaemon(true);
 
         // start the cleanuo thread now
         cleanupThread.start();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void destroy() throws Exception {
+        // Stop the cleanup thread when the filter is removed for good
+        cleanupThread.interrupt();
     }
 
     /**
@@ -196,9 +221,38 @@ public class ConnectionThrottleFilter extends IoFilterAdapter {
     public void sessionCreated(NextFilter nextFilter, IoSession session) throws Exception {
         if (!isConnectionOk(session)) {
             LOGGER.warn("Connections coming in too fast; closing.");
+
+            // Mark the session so that no other event is forwarded to the
+            // application: closeNow() is asynchronous and bytes may arrive
+            // before the close completes.
+            session.setAttribute(THROTTLED);
             session.closeNow();
+
+            // Don't forward the event: a rejected session must not reach
+            // the application.
+            return;
         }
 
         nextFilter.sessionCreated(session);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void sessionOpened(NextFilter nextFilter, IoSession session) throws Exception {
+        if (!session.containsAttribute(THROTTLED)) {
+            nextFilter.sessionOpened(session);
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public void messageReceived(NextFilter nextFilter, IoSession session, Object message) throws Exception {
+        if (!session.containsAttribute(THROTTLED)) {
+            nextFilter.messageReceived(session, message);
+        }
     }
 }
