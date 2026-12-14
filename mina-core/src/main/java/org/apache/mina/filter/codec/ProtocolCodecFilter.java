@@ -240,38 +240,50 @@ public class ProtocolCodecFilter extends IoFilterAdapter {
         // or until the decoder throws an unrecoverable exception or
         // can't decoder a message, because there are not enough
         // data in the buffer
-        while (in.hasRemaining()) {
-            int oldPos = in.position();
-            try {
-                // Call the decoder with the read bytes
-                decoder.decode(session, in, decoderOut);
-                // Finish decoding if no exception was thrown.
-                decoderOut.flush(nextFilter, session);
-            } catch (Exception e) {
-                ProtocolDecoderException pde;
-                if (e instanceof ProtocolDecoderException) {
-                    pde = (ProtocolDecoderException) e;
-                } else {
-                    pde = new ProtocolDecoderException(e);
-                }
-                if (pde.getHexdump() == null) {
-                    // Generate a message hex dump
-                    int curPos = in.position();
-                    in.position(oldPos);
-                    pde.setHexdump(in.getHexDump());
-                    in.position(curPos);
-                }
-                // Fire the exceptionCaught event.
-                decoderOut.flush(nextFilter, session);
-                nextFilter.exceptionCaught(session, pde);
-                // Retry only if the type of the caught exception is
-                // recoverable and the buffer position has changed.
-                // We check buffer position additionally to prevent an
-                // infinite loop.
-                if (!(e instanceof RecoverableProtocolDecoderException) || (in.position() == oldPos)) {
-                    break;
+        try {
+            while (in.hasRemaining()) {
+                int oldPos = in.position();
+                try {
+                    // Call the decoder with the read bytes
+                    decoder.decode(session, in, decoderOut);
+                    // Finish decoding if no exception was thrown.
+                    decoderOut.flush(nextFilter, session);
+                } catch (Exception e) {
+                    ProtocolDecoderException pde;
+                    if (e instanceof ProtocolDecoderException) {
+                        pde = (ProtocolDecoderException) e;
+                    } else {
+                        pde = new ProtocolDecoderException(e);
+                    }
+                    if (pde.getHexdump() == null) {
+                        // Generate a message hex dump
+                        int curPos = in.position();
+                        in.position(oldPos);
+                        pde.setHexdump(in.getHexDump());
+                        in.position(curPos);
+                    }
+                    // Fire the exceptionCaught event.
+                    decoderOut.flush(nextFilter, session);
+                    nextFilter.exceptionCaught(session, pde);
+                    // Retry only if the type of the caught exception is
+                    // recoverable and the buffer position has changed.
+                    // We check buffer position additionally to prevent an
+                    // infinite loop.
+                    if (!(e instanceof RecoverableProtocolDecoderException) || (in.position() == oldPos)) {
+                        break;
+                    }
                 }
             }
+        } finally {
+            // The decoder output is a static ThreadLocal shared by every
+            // session decoded on this thread. It must never retain messages
+            // once this filter returns: an Error thrown by the decoder or by
+            // a downstream filter during flush() would otherwise leave the
+            // already-decoded messages queued, and they would be flushed into
+            // the handler of the *next* session decoded on this thread
+            // (cross-session message leakage). On the normal path the queue
+            // is already empty, so this is a no-op.
+            decoderOut.messageQueue.clear();
         }
         
         in.free();
@@ -344,6 +356,17 @@ public class ProtocolCodecFilter extends IoFilterAdapter {
         } catch (final Exception e) {
             // Generate the correct exception
             throw new ProtocolEncoderException(e);
+        } finally {
+            // The encoder output is a static ThreadLocal shared by every
+            // session encoded on this thread. It must never retain messages
+            // once this filter returns: if encode() throws after at least one
+            // out.write(), or a downstream filter throws while the queue is
+            // being drained, the leftover encoded messages would otherwise be
+            // polled first by the *next* write encoded on this thread and be
+            // sent down another session's socket (cross-session data
+            // leakage). On the normal path the queue is already empty, so
+            // this is a no-op.
+            encoderOut.messageQueue.clear();
         }
     }
 
@@ -369,7 +392,14 @@ public class ProtocolCodecFilter extends IoFilterAdapter {
         } finally {
             // Dispose everything
             disposeCodec(session);
-            decoderOut.flush(nextFilter, session);
+
+            try {
+                decoderOut.flush(nextFilter, session);
+            } finally {
+                // Same shared thread-local invariant as messageReceived():
+                // never let this session's messages survive the call.
+                ((ProtocolDecoderOutputImpl)decoderOut).messageQueue.clear();
+            }
         }
 
         // Call the next filter
