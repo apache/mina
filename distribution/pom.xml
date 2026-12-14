@@ -76,11 +76,13 @@
       <version>${project.version}</version>
     </dependency>
 
-    <dependency>
-      <groupId>${project.groupId}</groupId>
-      <artifactId>mina-example</artifactId>
-      <version>${project.version}</version>
-    </dependency>
+    <!--
+      mina-example is deliberately NOT part of the binary distribution : it contains a
+      deserialization exploit reproduction (org.apache.mina.example.rce.*) and pulls
+      gadget-family and reflection-bypass jars (commons-collections4, permit-reflect,
+      spring 2.5.6.SEC03) that must not land on a production classpath via the
+      convenience binary. The examples remain available in the source distribution.
+    -->
 
     <dependency>
       <groupId>${project.groupId}</groupId>
