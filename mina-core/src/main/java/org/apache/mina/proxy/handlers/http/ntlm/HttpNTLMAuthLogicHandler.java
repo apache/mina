@@ -90,14 +90,19 @@ public class HttpNTLMAuthLogicHandler extends AbstractAuthLogicHandler {
                 LOGGER.debug("  sending NTLM challenge response");
             }
 
-            byte[] challenge = NTLMUtilities.extractChallengeFromType2Message(challengePacket);
-            int serverFlags = NTLMUtilities.extractFlagsFromType2Message(challengePacket);
-
             String username = req.getProperties().get(HttpProxyConstants.USER_PROPERTY);
             String password = req.getProperties().get(HttpProxyConstants.PWD_PROPERTY);
 
-            byte[] authenticationPacket = NTLMUtilities.createType3Message(username, password, challenge, domain,
-                    workstation, serverFlags, null);
+            byte[] authenticationPacket;
+
+            try {
+                // Builds an NTLMv2/LMv2 response; the type 2 message has already been
+                // validated when it was received
+                authenticationPacket = NTLMUtilities.createType3Message(username, password, challengePacket, domain,
+                        workstation, null);
+            } catch (RuntimeException e) {
+                throw new ProxyAuthException("Unable to build the NTLM type 3 message", e);
+            }
 
             StringUtilities.addValueToHeader(headers, "Proxy-Authorization",
                     "NTLM " + new String(Base64.encodeBase64(authenticationPacket)), true);
@@ -169,6 +174,15 @@ public class HttpNTLMAuthLogicHandler extends AbstractAuthLogicHandler {
             } catch (IOException e) {
                 throw new ProxyAuthException("Unable to decode the base64 encoded NTLM challenge", e);
             }
+
+            try {
+                // Never trust peer-supplied bytes before checking they form a
+                // well-formed NTLM type 2 message
+                NTLMUtilities.verifyType2Message(challengePacket);
+            } catch (IllegalArgumentException e) {
+                throw new ProxyAuthException("Invalid NTLM type 2 message received from the proxy", e);
+            }
+
             step = 2;
         } else {
             throw new ProxyAuthException("Received unexpected response code (" + response.getStatusLine() + ").");

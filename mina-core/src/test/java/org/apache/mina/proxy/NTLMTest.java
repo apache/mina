@@ -21,6 +21,9 @@ package org.apache.mina.proxy;
 
 import static org.apache.mina.proxy.utils.ByteUtilities.asHex;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.PrintWriter;
 import java.io.UnsupportedEncodingException;
@@ -240,5 +243,86 @@ public class NTLMTest {
         assertEquals(NTLMv2Response, asHex(NTLMResponses.getNTLMv2Response("DOMAIN", "user", "SecREt01",
                 ByteUtilities.asByteArray(targetInformation), ByteUtilities.asByteArray("0123456789abcdef"),
                 ByteUtilities.asByteArray("ffffff0011223344"), 1055844000000L)));
+    }
+
+    /**
+     * The type 3 message built from a complete type 2 message must carry
+     * LMv2/NTLMv2 responses, never the offline-crackable LM/NTLMv1 pair.
+     * WARNING: Will silently fail if no MD4 digest provider is available.
+     *
+     * @throws Exception If the test failed
+     */
+    @Test
+    public void testType3MessageFromType2UsesNTLMv2() throws Exception {
+        try {
+            MessageDigest.getInstance("MD4");
+        } catch (NoSuchAlgorithmException ex) {
+            logger.warn("No MD4 digest provider found !");
+            return;
+        }
+
+        String msg = "4e544c4d53535000020000000c000c003000000001028100"
+                + "0123456789abcdef0000000000000000620062003c000000"
+                + "44004f004d00410049004e0002000c0044004f004d004100"
+                + "49004e0001000c0053004500520056004500520004001400"
+                + "64006f006d00610069006e002e0063006f006d0003002200"
+                + "7300650072007600650072002e0064006f006d0061006900" + "6e002e0063006f006d0000000000";
+
+        byte[] challengePacket = ByteUtilities.asByteArray(msg);
+
+        byte[] type3 = NTLMUtilities.createType3Message("user", "SecREt01", challengePacket, "DOMAIN",
+                "WORKSTATION", null);
+
+        // LMv2 response : 16 byte HMAC + the 8 byte client nonce
+        byte[] lmResponse = NTLMUtilities.readSecurityBufferTarget(type3, 12);
+        assertEquals(24, lmResponse.length);
+
+        // NTLMv2 response : 16 byte HMAC + blob, always longer than the fixed
+        // 24 byte NTLMv1 response
+        byte[] ntlmResponse = NTLMUtilities.readSecurityBufferTarget(type3, 20);
+        assertTrue(ntlmResponse.length > 24);
+
+        // And neither is the static v1 response for this challenge/password
+        assertNotEquals("c337cd5cbd44fc9782a667af6d427c6de67c20c2d3e77c56", asHex(lmResponse));
+        assertNotEquals("25a98c1c31e81847466b29b2df4680f39958fb8c213a9cc6", asHex(ntlmResponse));
+    }
+
+    /**
+     * Peer-supplied bytes that are not a well-formed type 2 message must be
+     * rejected before anything is extracted from them.
+     */
+    @Test
+    public void testVerifyType2MessageRejectsGarbage() {
+        // Wrong signature
+        assertThrows(IllegalArgumentException.class, () -> NTLMUtilities.verifyType2Message(new byte[40]));
+
+        // Too short to hold the fixed fields
+        assertThrows(IllegalArgumentException.class,
+                () -> NTLMUtilities.verifyType2Message(new byte[] { 'N', 'T', 'L', 'M' }));
+
+        // A type 1 message is not a type 2 message
+        byte[] type1 = NTLMUtilities.createType1Message("WORKSTATION", "DOMAIN", null, null);
+        assertThrows(IllegalArgumentException.class, () -> NTLMUtilities.verifyType2Message(type1));
+    }
+
+    /**
+     * A type 2 message without the target information block required by NTLMv2
+     * must be refused instead of silently downgrading to LM/NTLMv1.
+     */
+    @Test
+    public void testType3MessageRefusesDowngradeWithoutTargetInfo() {
+        // Minimal well-formed type 2 message : signature, type, empty target name
+        // security buffer, flags without FLAG_NEGOTIATE_TARGET_INFO, challenge
+        byte[] type2 = new byte[32];
+        System.arraycopy(NTLMUtilities.NTLM_SIGNATURE, 0, type2, 0, 8);
+        type2[8] = 2; // little-endian message type 2
+
+        byte[] flags = ByteUtilities.writeInt(NTLMUtilities.FLAG_NEGOTIATE_UNICODE
+                | NTLMUtilities.FLAG_NEGOTIATE_NTLM);
+        System.arraycopy(flags, 0, type2, 20, 4);
+        System.arraycopy(ByteUtilities.asByteArray("0123456789abcdef"), 0, type2, 24, 8);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> NTLMUtilities.createType3Message("user", "SecREt01", type2, "DOMAIN", "WORKSTATION", null));
     }
 }

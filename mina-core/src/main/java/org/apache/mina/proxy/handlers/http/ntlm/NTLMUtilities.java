@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.io.UnsupportedEncodingException;
+import java.security.SecureRandom;
 import java.util.StringTokenizer;
 
 import org.apache.mina.proxy.utils.ByteUtilities;
@@ -36,6 +37,21 @@ import org.apache.mina.proxy.utils.ByteUtilities;
  * @since MINA 2.0.0-M3
  */
 public class NTLMUtilities implements NTLMConstants {
+    /**
+     * Name of the system property that, when set to <code>true</code>, re-enables the
+     * legacy LM/NTLMv1 responses when the server's type 2 message does not carry the
+     * target information block required to compute an NTLMv2 response.
+     * <p>
+     * SECURITY : LM and NTLMv1 responses computed over a server-chosen challenge can be
+     * cracked offline (rainbow tables / DES brute force) by a hostile proxy or a
+     * man-in-the-middle, disclosing a reusable credential. Only set this property when
+     * authenticating against a legacy proxy that cannot do NTLMv2, and understand the risk.
+     */
+    public static final String ALLOW_NTLMV1_PROPERTY = "org.apache.mina.proxy.ntlm.allowNTLMv1";
+
+    /** Generator for the random 8-byte client nonce used by the LMv2/NTLMv2 responses */
+    private static final SecureRandom NONCE_GENERATOR = new SecureRandom();
+
     private NTLMUtilities() {
     }
     
@@ -243,6 +259,32 @@ public class NTLMUtilities implements NTLMConstants {
     }
 
     /**
+     * Verifies that the given byte array is a plausible NTLM type 2 message :
+     * long enough to hold the fixed fields, carrying the NTLMSSP signature and
+     * the type 2 message marker. Any data extracted from a peer-supplied
+     * type 2 message should only be trusted after this check passed.
+     *
+     * @param msg the candidate type 2 message byte array
+     * @throws IllegalArgumentException if the message is not a valid type 2 message
+     */
+    public static final void verifyType2Message(byte[] msg) {
+        if (msg == null || msg.length < 32) {
+            throw new IllegalArgumentException("Not a valid NTLM type 2 message: too short");
+        }
+
+        for (int i = 0; i < NTLM_SIGNATURE.length; i++) {
+            if (msg[i] != NTLM_SIGNATURE[i]) {
+                throw new IllegalArgumentException("Not a valid NTLM type 2 message: bad NTLMSSP signature");
+            }
+        }
+
+        // The message type is a little-endian int at offset 8
+        if (msg[8] != MESSAGE_TYPE_2 || msg[9] != 0 || msg[10] != 0 || msg[11] != 0) {
+            throw new IllegalArgumentException("Not a valid NTLM type 2 message: wrong message type");
+        }
+    }
+
+    /**
      * Extracts the NTLM challenge from the type 2 message as an 8 byte array.
      * 
      * @param msg the type 2 message byte array
@@ -400,6 +442,78 @@ public class NTLMUtilities implements NTLMConstants {
             }
         }
     }
+    /**
+     * Creates a type 3 message from the complete type 2 message received from the
+     * server. The type 2 message is validated ({@link #verifyType2Message(byte[])})
+     * before anything is extracted from it, and the responses are computed with the
+     * NTLMv2/LMv2 algorithms over a fresh {@link SecureRandom} client nonce.
+     * <p>
+     * SECURITY : unlike the deprecated
+     * {@link #createType3Message(String, String, byte[], String, String, Integer, byte[])},
+     * this method never emits the legacy LM/NTLMv1 responses, which a hostile peer
+     * (choosing the challenge) can crack offline. If the type 2 message lacks the
+     * target information block required by NTLMv2, this method refuses to downgrade
+     * and throws, unless the {@link #ALLOW_NTLMV1_PROPERTY} system property is
+     * explicitly set to <code>true</code>.
+     *
+     * @param user the user name
+     * @param password the user password
+     * @param type2Message the complete type 2 message received from the server
+     * @param target the target name (domain)
+     * @param workstation the client workstation's name
+     * @param osVersion the os version of the client
+     * @return the type 3 message
+     * @throws IllegalArgumentException if the type 2 message is invalid or does not
+     * allow computing an NTLMv2 response
+     */
+    public static final byte[] createType3Message(String user, String password, byte[] type2Message, String target,
+            String workstation, byte[] osVersion) {
+        verifyType2Message(type2Message);
+
+        if (osVersion != null && osVersion.length != 8) {
+            throw new IllegalArgumentException("osVersion should be a 8 byte wide array");
+        }
+
+        byte[] challenge = extractChallengeFromType2Message(type2Message);
+        int serverFlags = extractFlagsFromType2Message(type2Message);
+        byte[] targetInfo = type2Message.length >= 48 ? extractTargetInfoFromType2Message(type2Message, serverFlags)
+                : null;
+
+        if (targetInfo == null) {
+            if (Boolean.getBoolean(ALLOW_NTLMV1_PROPERTY)) {
+                // The embedder explicitly accepted the legacy responses
+                return createType3Message(user, password, challenge, target, workstation, serverFlags, osVersion);
+            }
+
+            throw new IllegalArgumentException("The type 2 message carries no target information block, "
+                    + "so an NTLMv2 response cannot be computed. Refusing to fall back to the offline-crackable "
+                    + "LM/NTLMv1 responses; set the '" + ALLOW_NTLMV1_PROPERTY
+                    + "' system property to true to explicitly allow them.");
+        }
+
+        byte[] clientNonce = new byte[8];
+        NONCE_GENERATOR.nextBytes(clientNonce);
+
+        byte[] dataLMResponse;
+        byte[] dataNTLMResponse;
+
+        try {
+            dataLMResponse = NTLMResponses.getLMv2Response(target, user, password, challenge, clientNonce);
+            dataNTLMResponse = NTLMResponses.getNTLMv2Response(target, user, password, targetInfo, challenge,
+                    clientNonce);
+        } catch (Exception e) {
+            throw new IllegalStateException("Unable to compute the NTLMv2 responses", e);
+        }
+
+        // State only what the client actually negotiated instead of echoing the
+        // server flags back verbatim
+        int flags = ByteUtilities.isFlagSet(serverFlags, FLAG_NEGOTIATE_UNICODE) ? FLAG_NEGOTIATE_UNICODE
+                : FLAG_NEGOTIATE_OEM;
+        flags |= FLAG_NEGOTIATE_NTLM | FLAG_NEGOTIATE_TARGET_INFO;
+
+        return buildType3Message(user, target, workstation, dataLMResponse, dataNTLMResponse, flags, osVersion);
+    }
+
 
     /**
      * @see <a href="http://davenport.sourceforge.net/ntlm.html#theType3Message">NTLM message type</a>
@@ -412,11 +526,14 @@ public class NTLMUtilities implements NTLMConstants {
      * @param serverFlags the flags set by the client
      * @param osVersion the os version of the client
      * @return the type 3 message
+     * @deprecated This method emits the legacy LM and NTLMv1 responses which a peer
+     * choosing the challenge can crack offline. Use
+     * {@link #createType3Message(String, String, byte[], String, String, byte[])}
+     * with the complete type 2 message instead.
      */
+    @Deprecated
     public static final byte[] createType3Message(String user, String password, byte[] challenge, String target,
             String workstation, Integer serverFlags, byte[] osVersion) {
-        byte[] msg;
-
         if (challenge == null || challenge.length != 8) {
             throw new IllegalArgumentException("challenge[] should be a 8 byte wide array");
         }
@@ -426,15 +543,41 @@ public class NTLMUtilities implements NTLMConstants {
         }
 
         int flags = serverFlags != null ? serverFlags : DEFAULT_FLAGS;
+        byte[] dataLMResponse;
+        byte[] dataNTLMResponse;
 
+        try {
+            dataLMResponse = NTLMResponses.getLMResponse(password, challenge);
+            dataNTLMResponse = NTLMResponses.getNTLMResponse(password, challenge);
+        } catch (Exception e) {
+            e.printStackTrace();
+            return null;
+        }
+
+        return buildType3Message(user, target, workstation, dataLMResponse, dataNTLMResponse, flags, osVersion);
+    }
+
+    /**
+     * Assembles a type 3 message from the already computed LM and NTLM response
+     * buffers.
+     *
+     * @param user the user name
+     * @param target the target name
+     * @param workstation the client workstation's name
+     * @param dataLMResponse the LM (or LMv2) response
+     * @param dataNTLMResponse the NTLM (or NTLMv2) response
+     * @param flags the negotiation flags to state in the message
+     * @param osVersion the os version of the client
+     * @return the type 3 message
+     */
+    private static byte[] buildType3Message(String user, String target, String workstation, byte[] dataLMResponse,
+            byte[] dataNTLMResponse, int flags, byte[] osVersion) {
+        byte[] msg;
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
 
         try {
             baos.write(NTLM_SIGNATURE);
             baos.write(ByteUtilities.writeInt(MESSAGE_TYPE_3));
-
-            byte[] dataLMResponse = NTLMResponses.getLMResponse(password, challenge);
-            byte[] dataNTLMResponse = NTLMResponses.getNTLMResponse(password, challenge);
 
             boolean useUnicode = ByteUtilities.isFlagSet(flags, FLAG_NEGOTIATE_UNICODE);
             byte[] targetName = ByteUtilities.encodeString(target, useUnicode);
