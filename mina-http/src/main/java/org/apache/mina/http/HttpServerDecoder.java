@@ -97,6 +97,8 @@ public class HttpServerDecoder implements ProtocolDecoder {
     /** Regex to split cookie header following RFC6265 Section 5.4 */
     public static final Pattern COOKIE_SEPARATOR_PATTERN = Pattern.compile(";");
 
+    /** A Content-Length value is a plain sequence of ASCII digits (RFC 9110 8.6) */
+    private static final Pattern CONTENT_LENGTH_VALUE_PATTERN = Pattern.compile("[0-9]+");
     /**
      * Creates a new HttpServerDecoder instance, limiting the accumulated HTTP
      * request head to {@link #DEFAULT_MAX_REQUEST_HEAD_SIZE} bytes.
@@ -171,16 +173,32 @@ public class HttpServerDecoder implements ProtocolDecoder {
                     session.setAttribute(DECODER_STATE_ATT, DecoderState.HEAD);
                     break;
                 } else {
-                    out.write(httpRequest);
+                    // RFC 9112 : the message framing headers must be validated
+                    // BEFORE the request object is delivered downstream, otherwise a
+                    // late framing error leaves the decoder desynchronized from the
+                    // handler.
+                    if (httpRequest.getHeader("transfer-encoding") != null) {
+                        // This decoder implements no transfer coding: accepting the
+                        // request while ignoring the header would make this parser
+                        // frame the message differently than any intermediary that
+                        // honors it (request smuggling), so refuse it.
+                        throw new HttpException(HttpStatus.CLIENT_ERROR_BAD_REQUEST,
+                                "Transfer-Encoding is not supported");
+                    }
+
                     // is it a request with some body content ?
                     String contentLen = httpRequest.getHeader("content-length");
-    
+
+                    int bodyLength = contentLen != null ? parseContentLength(contentLen) : -1;
+
+                    out.write(httpRequest);
+
                     if (contentLen != null) {
                         if (LOGGER.isDebugEnabled()) {
                             LOGGER.debug("found content len : {}", contentLen);
                         }
-                        
-                        session.setAttribute(BODY_REMAINING_BYTES, Integer.valueOf(contentLen));
+
+                        session.setAttribute(BODY_REMAINING_BYTES, Integer.valueOf(bodyLength));
                         session.setAttribute(DECODER_STATE_ATT, DecoderState.BODY);
                         // fallthrough, process body immediately
                     } else {
@@ -190,38 +208,56 @@ public class HttpServerDecoder implements ProtocolDecoder {
                         
                         session.setAttribute(DECODER_STATE_ATT, DecoderState.NEW);
                         out.write(new HttpEndOfContent());
+
+                        if (msg.hasRemaining()) {
+                            // surplus bytes belong to the next pipelined request : decode
+                            // them now, as msg may be a reassembled copy (HEAD state) that
+                            // the caller never sees again
+                            decode(session, msg, out);
+                        }
+
                         break;
                     }
                 }
     
             case BODY:
+                int bodyRemaining = (Integer) session.getAttribute(BODY_REMAINING_BYTES);
+                // consume at most the declared body size : any surplus bytes belong
+                // to the next pipelined request and must be left in the buffer
+                int chunkSize = Math.min(msg.remaining(), bodyRemaining);
+
                 if (LOGGER.isDebugEnabled()) {
-                    LOGGER.debug("decoding BODY: {} bytes", msg.remaining());
+                    LOGGER.debug("decoding BODY: {} bytes", chunkSize);
                 }
-                
-                int chunkSize = msg.remaining();
-                
+
                 // send the chunk of body
                 if (chunkSize != 0) {
-                    IoBuffer wb = IoBuffer.allocate(msg.remaining());
+                    IoBuffer wb = IoBuffer.allocate(chunkSize);
+                    int oldLimit = msg.limit();
+                    msg.limit(msg.position() + chunkSize);
                     wb.put(msg);
+                    msg.limit(oldLimit);
                     wb.flip();
                     out.write(wb);
                 }
-                
-                msg.position(msg.limit());
-                // do we have reach end of body ?
-                int remaining = (Integer) session.getAttribute(BODY_REMAINING_BYTES);
-                remaining -= chunkSize;
+
+                int remaining = bodyRemaining - chunkSize;
     
                 if (remaining <= 0) {
                     if (LOGGER.isDebugEnabled()) {
                         LOGGER.debug("end of HTTP body");
                     }
-                    
+
                     session.setAttribute(DECODER_STATE_ATT, DecoderState.NEW);
                     session.removeAttribute(BODY_REMAINING_BYTES);
                     out.write(new HttpEndOfContent());
+
+                    if (msg.hasRemaining()) {
+                        // surplus bytes belong to the next pipelined request : decode
+                        // them now, as msg may be a reassembled copy (HEAD state) that
+                        // the caller never sees again
+                        decode(session, msg, out);
+                    }
                 } else {
                     session.setAttribute(BODY_REMAINING_BYTES, Integer.valueOf(remaining));
                 }
@@ -247,6 +283,37 @@ public class HttpServerDecoder implements ProtocolDecoder {
     public void dispose(IoSession session) throws Exception {
     }
 
+    /**
+     * Parses a Content-Length header value strictly (RFC 9110 8.6) : plain
+     * ASCII digits only, no sign, and it must fit in an int. Anything else is
+     * rejected with a 400 before the request framing is trusted.
+     *
+     * @param contentLen the raw header value
+     * @return the parsed length
+     * @throws HttpException if the value is not a valid content length
+     */
+    private static int parseContentLength(String contentLen) {
+        String value = contentLen.trim();
+
+        if (!CONTENT_LENGTH_VALUE_PATTERN.matcher(value).matches()) {
+            throw new HttpException(HttpStatus.CLIENT_ERROR_BAD_REQUEST, "Invalid Content-Length value");
+        }
+
+        long length;
+
+        try {
+            length = Long.parseLong(value);
+        } catch (NumberFormatException e) {
+            throw new HttpException(HttpStatus.CLIENT_ERROR_BAD_REQUEST, "Invalid Content-Length value");
+        }
+
+        if (length > Integer.MAX_VALUE) {
+            throw new HttpException(HttpStatus.CLIENT_ERROR_BAD_REQUEST, "Content-Length too large");
+        }
+
+        return (int) length;
+    }
+    
     private HttpRequestImpl parseHttpRequestHead(ByteBuffer buffer) {
         int foundEndHeaders = ArrayIndexOf(buffer.array(), RAW_VALUE_BYTES, buffer.position(), buffer.limit());
     
@@ -255,7 +322,7 @@ public class HttpServerDecoder implements ProtocolDecoder {
             return null;
         }
 
-        String headers = new String(buffer.array(), buffer.position(), foundEndHeaders);
+        String headers = new String(buffer.array(), buffer.position(), foundEndHeaders-buffer.position());
         
         String[] headerFields = HEADERS_BODY_PATTERN.split(headers);
 
@@ -263,10 +330,26 @@ public class HttpServerDecoder implements ProtocolDecoder {
         Map<String, String> generalHeaders = new HashMap<>();
 
         for (String header : headerFields) {
+            if (!header.isEmpty() && (header.charAt(0) == ' ' || header.charAt(0) == '\t')) {
+                // obsolete line folding (RFC 9112 5.2) : rejecting is allowed and
+                // safer than misparsing the continuation as a garbage header name
+                throw new HttpException(HttpStatus.CLIENT_ERROR_BAD_REQUEST,
+                        "Obsolete header line folding is not supported");
+            }
+
             int firstColon = header.indexOf(':');
             if (firstColon > 0) {
-                generalHeaders.put(header.substring(0, firstColon).toLowerCase(),
-                        header.substring(firstColon + 1).trim());
+                String name = header.substring(0, firstColon).toLowerCase();
+
+                if ("content-length".equals(name) && generalHeaders.containsKey(name)) {
+                    // Duplicate Content-Length headers make the framing ambiguous
+                    // (front-ends may honor the first one while the HashMap keeps
+                    // the last) : reject instead of guessing (RFC 9112 6.2)
+                    throw new HttpException(HttpStatus.CLIENT_ERROR_BAD_REQUEST,
+                            "Multiple Content-Length headers");
+                }
+
+                generalHeaders.put(name, header.substring(firstColon + 1).trim());
             } else {
                 generalHeaders.put(header.trim(), "");
             }

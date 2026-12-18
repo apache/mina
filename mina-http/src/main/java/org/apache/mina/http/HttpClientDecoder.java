@@ -110,7 +110,9 @@ public class HttpClientDecoder implements ProtocolDecoder {
 
     /** Regex to split cookie header following RFC6265 Section 5.4 */
     public static final Pattern COOKIE_SEPARATOR_PATTERN = Pattern.compile(";");
-
+    
+    /** A Content-Length value is a plain sequence of ASCII digits (RFC 9110 8.6) */
+    private static final Pattern CONTENT_LENGTH_VALUE_PATTERN = Pattern.compile("[0-9]+");
     /**
      * Creates a new HttpClientDecoder instance, limiting the accumulated HTTP
      * response head to {@link #DEFAULT_MAX_RESPONSE_HEAD_SIZE} bytes.
@@ -118,6 +120,38 @@ public class HttpClientDecoder implements ProtocolDecoder {
     public HttpClientDecoder() {
         this(DEFAULT_MAX_RESPONSE_HEAD_SIZE);
     }
+
+    /**
+     * Parses a Content-Length header value strictly (RFC 9110 8.6) : plain
+     * ASCII digits only, no sign, and it must fit in an int. Anything else is
+     * rejected before the response framing is trusted.
+     *
+     * @param contentLen the raw header value
+     * @return the parsed length
+     * @throws HttpException if the value is not a valid content length
+     */
+    private static int parseContentLength(String contentLen) {
+        String value = contentLen.trim();
+
+        if (!CONTENT_LENGTH_VALUE_PATTERN.matcher(value).matches()) {
+            throw new HttpException(HttpStatus.CLIENT_ERROR_BAD_REQUEST, "Invalid Content-Length value");
+        }
+
+        long length;
+
+        try {
+            length = Long.parseLong(value);
+        } catch (NumberFormatException e) {
+            throw new HttpException(HttpStatus.CLIENT_ERROR_BAD_REQUEST, "Invalid Content-Length value");
+        }
+
+        if (length > Integer.MAX_VALUE) {
+            throw new HttpException(HttpStatus.CLIENT_ERROR_BAD_REQUEST, "Content-Length too large");
+        }
+
+        return (int) length;
+    }
+
 
     /**
      * Creates a new HttpClientDecoder instance
@@ -200,7 +234,7 @@ public class HttpClientDecoder implements ProtocolDecoder {
                         LOGGER.debug("response with content");
                     }
 
-                    session.setAttribute(BODY_REMAINING_BYTES, Integer.valueOf(contentLen));
+                    session.setAttribute(BODY_REMAINING_BYTES, Integer.valueOf(parseContentLength(contentLen)));
                 } else if ("chunked".equalsIgnoreCase(rp.getHeader("transfer-encoding"))) {
                     if (LOGGER.isDebugEnabled()) {
                         LOGGER.debug("no content len but chunked");

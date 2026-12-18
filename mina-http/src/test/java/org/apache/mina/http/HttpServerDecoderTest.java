@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -386,5 +387,97 @@ public class HttpServerDecoderTest {
         assertEquals("localhost", request.getHeader("host"));
         assertTrue(out.getQueue().poll() instanceof HttpEndOfContent);
         //session.removeAttribute(DECODER_STATE_ATT); // This test leaves session in HEAD state, crashing following test
+    }
+
+    /**
+     * Decode the given raw request bytes on a fresh session and expect the
+     * framing validation to refuse them before any message is delivered.
+     */
+    private static void assertRequestRejected(String rawRequest) throws Exception {
+        ProtocolDecoderQueue out = new ProtocolDecoderQueue();
+        IoSession freshSession = new DummySession();
+        IoBuffer buffer = IoBuffer.allocate(0).setAutoExpand(true);
+        buffer.putString(rawRequest, encoder);
+        buffer.rewind();
+
+        assertThrows(HttpException.class, () -> decoder.decode(freshSession, buffer, out));
+        assertEquals(0, out.getQueue().size());
+    }
+
+    /**
+     * This decoder implements no transfer coding, so accepting a request bearing
+     * Transfer-Encoding while ignoring the header would frame the message
+     * differently than any intermediary honoring it (request smuggling). It must
+     * be refused before the request is delivered downstream.
+     */
+    @Test
+    public void testTransferEncodingIsRejected() throws Exception {
+        assertRequestRejected("POST / HTTP/1.1\r\nHost: dummy\r\nTransfer-Encoding: chunked\r\n\r\n"
+                + "5\r\nHELLO\r\n0\r\n\r\n");
+    }
+
+    @Test
+    public void testNegativeContentLengthIsRejected() throws Exception {
+        assertRequestRejected("POST / HTTP/1.1\r\nHost: dummy\r\nContent-Length: -1\r\n\r\n");
+    }
+
+    @Test
+    public void testNonNumericContentLengthIsRejected() throws Exception {
+        assertRequestRejected("POST / HTTP/1.1\r\nHost: dummy\r\nContent-Length: +5\r\n\r\nAAAAA");
+    }
+
+    /**
+     * A Content-Length over Integer.MAX_VALUE used to throw an unchecked
+     * NumberFormatException AFTER the request object had already been delivered,
+     * desynchronizing the decoder state machine. It must be refused up front.
+     */
+    @Test
+    public void testOversizedContentLengthIsRejected() throws Exception {
+        assertRequestRejected("POST / HTTP/1.1\r\nHost: dummy\r\nContent-Length: 99999999999\r\n\r\n");
+    }
+
+    /**
+     * Duplicate Content-Length headers make the framing ambiguous (a front-end
+     * may honor the first while this parser kept the last) : refuse instead of
+     * guessing.
+     */
+    @Test
+    public void testDuplicateContentLengthIsRejected() throws Exception {
+        assertRequestRejected("POST / HTTP/1.1\r\nHost: dummy\r\nContent-Length: 4\r\nContent-Length: 0\r\n\r\nBODY");
+    }
+
+    @Test
+    public void testObsoleteLineFoldingIsRejected() throws Exception {
+        assertRequestRejected("GET / HTTP/1.1\r\nHost: dummy\r\nX-Folded: a\r\n b\r\n\r\n");
+    }
+
+    /**
+     * The BODY state used to consume every buffered byte regardless of the
+     * declared Content-Length, silently attributing pipelined next-request bytes
+     * to the previous request's body. The surplus must be decoded as the next
+     * request.
+     */
+    @Test
+    public void testPipelinedRequestAfterBodyIsNotSwallowed() throws Exception {
+        ProtocolDecoderQueue out = new ProtocolDecoderQueue();
+        IoSession freshSession = new DummySession();
+        IoBuffer buffer = IoBuffer.allocate(0).setAutoExpand(true);
+        buffer.putString("POST /first HTTP/1.1\r\nHost: dummy\r\nContent-Length: 4\r\n\r\n" + "BODY"
+                + "GET /second HTTP/1.1\r\nHost: dummy\r\n\r\n", encoder);
+        buffer.rewind();
+
+        while (buffer.hasRemaining()) {
+            decoder.decode(freshSession, buffer, out);
+        }
+
+        assertEquals(5, out.getQueue().size());
+        assertTrue(out.getQueue().poll() instanceof HttpRequest);
+
+        IoBuffer body = (IoBuffer) out.getQueue().poll();
+        assertEquals("BODY", body.getString(encoder.charset().newDecoder()));
+
+        assertTrue(out.getQueue().poll() instanceof HttpEndOfContent);
+        assertTrue(out.getQueue().poll() instanceof HttpRequest);
+        assertTrue(out.getQueue().poll() instanceof HttpEndOfContent);
     }
 }
