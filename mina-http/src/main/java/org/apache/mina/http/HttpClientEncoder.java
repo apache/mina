@@ -27,6 +27,7 @@ import java.util.Map;
 import org.apache.mina.core.buffer.IoBuffer;
 import org.apache.mina.core.session.IoSession;
 import org.apache.mina.filter.codec.ProtocolEncoder;
+import org.apache.mina.filter.codec.ProtocolEncoderException;
 import org.apache.mina.filter.codec.ProtocolEncoderOutput;
 import org.apache.mina.http.api.HttpEndOfContent;
 import org.apache.mina.http.api.HttpRequest;
@@ -70,12 +71,9 @@ public class HttpClientEncoder implements ProtocolEncoder {
             sb.append("\r\n");
 
             for (Map.Entry<String, String> header : msg.getHeaders().entrySet()) {
-                sb.append(header.getKey());
-                sb.append(": ");
-                sb.append(header.getValue());
-                sb.append("\r\n");
+                appendHeader(sb, header.getKey(), header.getValue());
             }
-            
+
             sb.append("\r\n");
             IoBuffer buf = IoBuffer.allocate(sb.length()).setAutoExpand(true);
             buf.putString(sb.toString(), ENCODER);
@@ -94,6 +92,46 @@ public class HttpClientEncoder implements ProtocolEncoder {
             // end of HTTP content
             // keep alive ?
         }
+    }
+
+    /**
+     * Appends a header field to the request head, refusing names and values
+     * containing a CR, LF or NUL character : emitting those bytes verbatim lets an
+     * application-supplied header value terminate the head early and inject
+     * attacker-controlled header fields or a complete second request on the wire
+     * (HTTP request splitting).
+     *
+     * @param sb the request head being built
+     * @param name the header field name
+     * @param value the header field value
+     * @throws ProtocolEncoderException if the name or the value contains a CR, LF or NUL character
+     */
+    private static void appendHeader(StringBuilder sb, String name, String value) throws ProtocolEncoderException {
+        if (containsCrLfOrNul(name) || containsCrLfOrNul(value)) {
+            throw new ProtocolEncoderException("Invalid HTTP header field '" + name
+                    + "' : names and values must not contain CR, LF or NUL characters");
+        }
+
+        sb.append(name);
+        sb.append(": ");
+        sb.append(value);
+        sb.append("\r\n");
+    }
+
+    private static boolean containsCrLfOrNul(String s) {
+        if (s == null) {
+            return false;
+        }
+
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+
+            if ((c == '\r') || (c == '\n') || (c == 0)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
