@@ -20,28 +20,60 @@
 package org.apache.mina.filter.codec.statemachine;
 
 import org.apache.mina.core.buffer.IoBuffer;
+import org.apache.mina.filter.codec.ProtocolDecoderException;
 import org.apache.mina.filter.codec.ProtocolDecoderOutput;
 
 /**
- * {@link DecodingState} which consumes all bytes until a fixed (ASCII) 
+ * {@link DecodingState} which consumes all bytes until a fixed (ASCII)
  * character is reached. The terminator is skipped.
  *
  * @author <a href="http://mina.apache.org">Apache MINA Project</a>
  */
 public abstract class ConsumeToTerminatorDecodingState implements DecodingState {
+    /**
+     * The default maximum number of bytes which will be consumed while
+     * looking for the terminator (64 KB). A peer which never sends the
+     * terminator would otherwise grow the internal buffer without bound.
+     */
+    public static final int DEFAULT_MAX_LENGTH = 65536;
 
     private final byte terminator;
+
+    private final int maxLength;
 
     private IoBuffer buffer;
 
     /**
-     * Creates a new instance using the specified terminator character.
+     * Creates a new instance using the specified terminator character and the
+     * default maximum length of {@value #DEFAULT_MAX_LENGTH} bytes.
      * 
      * @param terminator the terminator character.
      */
     public ConsumeToTerminatorDecodingState(byte terminator) {
-        this.terminator = terminator;
+        this(terminator, DEFAULT_MAX_LENGTH);
     }
+
+    /**
+     * Creates a new instance using the specified terminator character and
+     * maximum length.
+     *
+     * @param terminator the terminator character.
+     * @param maxLength the maximum number of bytes which will be consumed
+     *        while looking for the terminator. If this max is reached a
+     *        {@link ProtocolDecoderException} will be thrown by
+     *        {@link #decode(IoBuffer, ProtocolDecoderOutput)}. Use
+     *        {@link Integer#MAX_VALUE} to restore the previous unlimited
+     *        behavior.
+     */
+    public ConsumeToTerminatorDecodingState(byte terminator, int maxLength) {
+        if (maxLength <= 0) {
+            throw new IllegalArgumentException("maxLength: " + maxLength);
+        }
+
+        this.terminator = terminator;
+        this.maxLength = maxLength;
+    }
+
 
     /**
      * {@inheritDoc}
@@ -49,6 +81,12 @@ public abstract class ConsumeToTerminatorDecodingState implements DecodingState 
     @Override
     public DecodingState decode(IoBuffer in, ProtocolDecoderOutput out) throws Exception {
         int terminatorPos = in.indexOf(terminator);
+
+        int appended = (terminatorPos >= 0) ? Math.max(terminatorPos - in.position(), 0) : in.remaining();
+
+        if (((buffer == null) ? 0 : buffer.position()) + appended > maxLength) {
+            throw new ProtocolDecoderException("Received data exceeds " + maxLength + " byte(s).");
+        }
 
         if (terminatorPos >= 0) {
             int limit = in.limit();

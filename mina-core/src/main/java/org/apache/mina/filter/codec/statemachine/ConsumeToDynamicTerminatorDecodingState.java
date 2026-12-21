@@ -20,17 +20,52 @@
 package org.apache.mina.filter.codec.statemachine;
 
 import org.apache.mina.core.buffer.IoBuffer;
+import org.apache.mina.filter.codec.ProtocolDecoderException;
 import org.apache.mina.filter.codec.ProtocolDecoderOutput;
 
 /**
- * {@link DecodingState} which consumes all bytes until a fixed (ASCII) 
+ * {@link DecodingState} which consumes all bytes until a fixed (ASCII)
  * character is reached. The terminator is skipped.
  *
  * @author <a href="http://mina.apache.org">Apache MINA Project</a>
  */
 public abstract class ConsumeToDynamicTerminatorDecodingState implements DecodingState {
+    /**
+     * The default maximum number of bytes which will be consumed while
+     * looking for the terminator (64 KB). A peer which never sends the
+     * terminator would otherwise grow the internal buffer without bound.
+     */
+    public static final int DEFAULT_MAX_LENGTH = 65536;
+
+    private final int maxLength;
 
     private IoBuffer buffer;
+
+    /**
+     * Creates a new instance using the default maximum length of
+     * {@value #DEFAULT_MAX_LENGTH} bytes.
+     */
+    public ConsumeToDynamicTerminatorDecodingState() {
+        this(DEFAULT_MAX_LENGTH);
+    }
+
+    /**
+     * Creates a new instance using the specified maximum length.
+     *
+     * @param maxLength the maximum number of bytes which will be consumed
+     *        while looking for the terminator. If this max is reached a
+     *        {@link ProtocolDecoderException} will be thrown by
+     *        {@link #decode(IoBuffer, ProtocolDecoderOutput)}. Use
+     *        {@link Integer#MAX_VALUE} to restore the previous unlimited
+     *        behavior.
+     */
+    public ConsumeToDynamicTerminatorDecodingState(int maxLength) {
+        if (maxLength <= 0) {
+            throw new IllegalArgumentException("maxLength: " + maxLength);
+        }
+        
+        this.maxLength = maxLength;
+    }
 
     /**
      * {@inheritDoc}
@@ -48,6 +83,13 @@ public abstract class ConsumeToDynamicTerminatorDecodingState implements Decodin
                 break;
             }
         }
+        
+        int appended = (terminatorPos >= 0) ? terminatorPos - beginPos : in.remaining();
+
+        if (((buffer == null) ? 0 : buffer.position()) + appended > maxLength) {
+            throw new ProtocolDecoderException("Received data exceeds " + maxLength + " byte(s).");
+        }
+
 
         if (terminatorPos >= 0) {
             IoBuffer product;
