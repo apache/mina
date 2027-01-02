@@ -152,7 +152,7 @@
     <version.log4j>2.26.1</version.log4j>
     <version.mockito>5.25.0</version.mockito>
     <version.ognl>3.4.19</version.ognl>
-    <version.pmd>7.30.0</version.pmd>
+    <version.pmd>7.31.0</version.pmd>
     <version.slf4j.api>2.0.20</version.slf4j.api>
     <version.slf4j.reload4j>2.0.20</version.slf4j.reload4j>
     <version.slf4j.jcl.over.slf4j>2.0.20</version.slf4j.jcl.over.slf4j>
