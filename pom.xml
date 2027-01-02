@@ -113,7 +113,7 @@
     <version.deploy.plugin>3.2.0</version.deploy.plugin>
     <version.docck.plugin>1.2</version.docck.plugin>
     <version.eclipse.plugin>2.10</version.eclipse.plugin>
-    <version.enforcer.plugin>3.7.0</version.enforcer.plugin>
+    <version.enforcer.plugin>3.8.0</version.enforcer.plugin>
     <version.findbugs.plugin>3.0.5</version.findbugs.plugin>
     <version.gpg.plugin>3.2.8</version.gpg.plugin>
     <version.install.plugin>3.2.0</version.install.plugin>
